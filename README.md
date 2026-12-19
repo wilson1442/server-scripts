@@ -9,6 +9,7 @@ README.
 | Script | What it does | Runs on | Installed to |
 |---|---|---|---|
 | [server-health-check](https://github.com/wilson1442/server-health-check) | Checks load, memory, disks, SMART, RAID, ZFS, network, and swap, then sends one report by Telegram, Discord, webhook, or email | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-health-check.sh` |
+| [server-security-check](server-security-check/) | Lists SSH keys by user, warns if SSH accepts passwords, and shows fail2ban jails and their settings | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-security-check.sh` |
 
 ## Paths
 
@@ -98,6 +99,35 @@ run it every four hours:
 0 */4 * * * set -a; . /opt/server-scripts/server-health-check/.env; set +a; /usr/local/sbin/server-health-check.sh >> /var/log/health-check.log 2>&1
 ```
 
+## server-security-check
+
+Prints a report and changes no settings. There is nothing to configure.
+
+### Install
+
+```bash
+cd /opt/server-scripts/server-security-check
+install -m 0755 server-security-check.sh /usr/local/sbin/server-security-check.sh
+```
+
+### Run
+
+```bash
+/usr/local/sbin/server-security-check.sh
+```
+
+Warnings are repeated in a summary at the end, and the exit status is 1 if there
+are any. The [script's README](server-security-check/README.md) lists every check.
+
+### Schedule
+
+To save a report every Monday at 08:00, open root's crontab with `crontab -e` and
+add:
+
+```cron
+0 8 * * 1 umask 077; /usr/local/sbin/server-security-check.sh > /var/log/security-check.log 2>&1
+```
+
 ## Update
 
 Pull the latest versions, then reinstall each script you use:
@@ -107,6 +137,7 @@ cd /opt/server-scripts
 git pull --ff-only
 git submodule update --init
 install -m 0755 server-health-check/server-health-check.sh /usr/local/sbin/server-health-check.sh
+install -m 0755 server-security-check/server-security-check.sh /usr/local/sbin/server-security-check.sh
 ```
 
 Your `.env` files are not touched by updates.
