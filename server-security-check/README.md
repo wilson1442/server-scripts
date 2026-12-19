@@ -54,7 +54,9 @@ apt install -y fail2ban
 | 1 | One or more warnings, listed in the summary at the end |
 | 2 | Could not run (not root, or `ssh-keygen` is missing) |
 
-Lockout warnings are bold and colored in a terminal. Set `NO_COLOR=1` to turn the
+The password authentication result is green when passwords are off and red when
+they are on, including when they are on for only some users. Lockout warnings are
+bold and colored in a terminal. Set `NO_COLOR=1` to turn the
 color off. Piped and saved output is always plain.
 
 The key tables fit an 80-column terminal by shortening comments and fingerprints.

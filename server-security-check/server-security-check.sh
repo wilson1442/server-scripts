@@ -33,10 +33,11 @@ fi
 declare -a ISSUES=()
 
 # Color only in a terminal, so logs stay plain. NO_COLOR=1 turns it off.
-ALERT="" RED="" YELLOW="" RESET=""
+ALERT="" RED="" GREEN="" YELLOW="" RESET=""
 if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != "dumb" ]]; then
     ALERT=$'\033[1;97;41m'  # bold white on red
     RED=$'\033[1;31m'
+    GREEN=$'\033[1;32m'
     YELLOW=$'\033[1;33m'
     RESET=$'\033[0m'
 fi
@@ -45,6 +46,12 @@ section() { printf '\n=== %s ===\n' "$1"; }
 ok()      { printf '[ OK ] %s\n' "$1"; }
 info()    { printf '[INFO] %s\n' "$1"; }
 warn()    { printf '[WARN] %s\n' "$1"; ISSUES+=("$1"); }
+
+# The password login result stands out: green when off, red when on. Red
+# warnings are red again in the summary.
+declare -a RED_ISSUES=()
+ok_green() { printf '%s[ OK ] %s%s\n' "$GREEN" "$1" "$RESET"; }
+warn_red() { printf '%s[WARN] %s%s\n' "$RED" "$1" "$RESET"; ISSUES+=("$1"); RED_ISSUES+=("$1"); }
 
 # Runs a command with a time limit in seconds, so one stuck service cannot hang
 # the report. Exit status is 124 or 137 if it ran out of time.
@@ -396,14 +403,14 @@ elif [[ -z "$SSHD_GLOBAL" ]]; then
 else
     case "$GLOBAL_METHOD" in
         password)
-            warn "SSH password authentication is ON" ;;
+            warn_red "SSH password authentication is ON" ;;
         keyboard-interactive)
-            warn "SSH still accepts passwords: PasswordAuthentication is off, but KbdInteractiveAuthentication is on" ;;
+            warn_red "SSH still accepts passwords: PasswordAuthentication is off, but KbdInteractiveAuthentication is on" ;;
         *)
             if (( ${#PASSWORD_USERS[@]} )); then
-                warn "SSH password authentication is OFF by default but ON for: ${PASSWORD_USERS[*]}"
+                warn_red "SSH password authentication is OFF by default but ON for: ${PASSWORD_USERS[*]}"
             else
-                ok "SSH password authentication is OFF"
+                ok_green "SSH password authentication is OFF"
             fi ;;
     esac
     root_login="$(sshd_value permitrootlogin "$SSHD_GLOBAL")"
@@ -621,7 +628,11 @@ if (( ${#ISSUES[@]} == 0 )); then
     exit 0
 fi
 for issue in "${ISSUES[@]}"; do
-    printf '[WARN] %s\n' "$issue"
+    color=""
+    for red_issue in "${RED_ISSUES[@]}"; do
+        [[ "$issue" == "$red_issue" ]] && color="$RED"
+    done
+    printf '%s[WARN] %s%s\n' "$color" "$issue" "${color:+$RESET}"
 done
 
 # Only ask when someone is there to answer, never from cron or systemd.
