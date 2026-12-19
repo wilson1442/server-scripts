@@ -176,8 +176,23 @@ fi
 
 KEY_RE='^(.*[[:space:]])?((ssh|ecdsa|sk-ssh|sk-ecdsa)-[A-Za-z0-9@.-]+[[:space:]]+AAAA.*)$'
 
+# With StrictModes, sshd ignores a key file if it or a folder above it, up to
+# the home folder, has the wrong owner or can be written to by other users.
+sshd_trusts_file() {
+    local path home="$3" uid="$2" owner mode
+    path="$(realpath -e "$1" 2>/dev/null)" || return 1
+    home="$(realpath -e "$home" 2>/dev/null)"
+    while true; do
+        read -r owner mode < <(stat -c '%u %a' "$path")
+        [[ "$owner" == "0" || "$owner" == "$uid" ]] || return 1
+        (( 8#$mode & 8#22 )) && return 1
+        [[ "$path" == "$home" || "$path" == "/" ]] && return 0
+        path="$(dirname "$path")"
+    done
+}
+
 read_authorized_keys() {
-    local file="$1" user="$2" line options key fp changed invalid=0
+    local file="$1" user="$2" trusted="$3" line options key fp changed invalid=0
     changed="$(file_date "$file")"
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
@@ -192,7 +207,7 @@ read_authorized_keys() {
                 [[ -n "$options" ]] && KEY_NOTES+=("${user}: key ${KEY_FP} is restricted: ${options}")
                 (( KEY_COUNT += 1 ))
                 # A key tied to one command does not give a normal login.
-                [[ "$options" == *command=* ]] || (( SHELL_KEYS += 1 ))
+                [[ "$trusted" == "0" || "$options" == *command=* ]] || (( SHELL_KEYS += 1 ))
                 continue
             fi
         fi
@@ -248,7 +263,14 @@ while IFS=: read -r user _ uid _ _ home shell; do
         path="${path//%U/"$uid"}"
         path="${path//%%/%}"
         [[ "$path" == /* ]] || path="${home%/}/$path"
-        [[ -f "$path" && -s "$path" ]] && read_authorized_keys "$path" "$user"
+        [[ -f "$path" && -s "$path" ]] || continue
+        trusted=1
+        if [[ "$(sshd_value strictmodes "$config")" == "yes" ]] \
+            && ! sshd_trusts_file "$path" "$uid" "$home"; then
+            trusted=0
+            KEY_NOTES+=("${user}: SSH ignores ${path} because it or a folder above it has unsafe ownership or permissions")
+        fi
+        read_authorized_keys "$path" "$user" "$trusted"
     done
     read_private_keys "${home%/}/.ssh" "$user"
 
@@ -451,7 +473,7 @@ turn_off_passwords() {
 }
 
 offer_password_fix() {
-    local reply methods
+    local reply methods me
     methods="$(sshd_value authenticationmethods "$SSHD_GLOBAL")"
 
     printf '\n'
@@ -460,14 +482,27 @@ offer_password_fix() {
         return
     fi
     if (( ${#KEY_USERS[@]} == 0 )); then
-        info "Not offering to turn off passwords: no user can log in with a key, so you could be locked out. Add a key first"
+        printf '[STOP] Password login cannot be turned off yet: no user has a working SSH key.\n'
+        printf 'Turning it off now would lock everyone out of SSH.\n\n'
+        printf 'Add a key first. From your own computer, run:\n'
+        printf '  ssh-copy-id <user>@<this-server>\n'
+        printf 'Check that you can log in with it, then run this script again.\n'
         return
     fi
 
-    printf 'SSH accepts passwords. If you turn them off:\n'
+    printf 'SSH accepts passwords. You can turn them off here.\n\n'
+    printf '*** WARNING: YOU MUST HAVE A WORKING SSH KEY BEFORE YOU DO THIS. ***\n'
+    printf 'Without one, you will be locked out of SSH on this server.\n\n'
+    printf 'If you turn passwords off:\n'
     printf '  Can still log in with a key:  %s\n' "${KEY_USERS[*]}"
     printf '  Cannot log in over SSH:       %s\n' "${NO_KEY_LOGIN[*]:-none}"
-    printf 'Check that your own key works before you continue.\n'
+    # The account this person logged in with, even when using sudo or su.
+    me="${SUDO_USER:-$(logname 2>/dev/null || id -un)}"
+    if [[ " ${KEY_USERS[*]} " != *" ${me} "* ]]; then
+        printf '\n[WARN] You are logged in as %s, which has NO working SSH key.\n' "$me"
+        printf 'Continue only if you can log in as one of the users with a key.\n'
+    fi
+    printf '\nTest your key in a second window before you continue.\n'
     read -r -p 'Turn off SSH password authentication now? (y/N) ' reply || reply=""
     if [[ ! "${reply,,}" =~ ^(y|yes)$ ]]; then
         printf 'No changes made.\n'

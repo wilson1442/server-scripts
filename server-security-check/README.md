@@ -60,6 +60,13 @@ fingerprints.
 
 ### Turn off password login
 
+**Have a working SSH key first.** Without one, turning off passwords locks you
+out of SSH. The script refuses if no user on the server has a working login key,
+and warns you if the account you logged in with does not have one.
+
+To add a key, run `ssh-copy-id <user>@<server>` from your own computer, then check
+that you can log in with it.
+
 If SSH accepts passwords and you run the script in a terminal, it lists who can
 still log in with a key and who would lose access, then asks whether to turn
 passwords off. The default answer is no. If you answer yes, it:
@@ -77,7 +84,8 @@ change, delete the file from step 1 or restore the backup, then run
 
 It does not ask when:
 
-- no user has a usable login key, because you could be locked out
+- no user has a working login key. Keys do not count if they are limited to one
+  command, or if SSH ignores them because of unsafe file permissions
 - `AuthenticationMethods` is set, as with some two-factor logins
 - passwords are on only for certain users, through `Match` rules
 - it runs from cron or systemd, or its output is piped
@@ -98,6 +106,9 @@ Each run replaces the previous report.
 
 ## Limits
 
+- The working key check does not consider `AllowUsers`, `DenyUsers`, or similar
+  rules, or whether you still have the matching private key. Always test your own
+  key before turning off passwords.
 - "Last used" goes back only as far as the system journal, whose start date is
   shown in the report. `none found` does not prove a key is unused.
 - Keys supplied by `AuthorizedKeysCommand` or an SSH certificate authority are
