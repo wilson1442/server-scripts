@@ -6,10 +6,11 @@ accepts passwords, it can [turn them off](#turn-off-password-login) after asking
 
 ## Checks
 
-- **SSH keys, grouped by user.** Covers every account, not just root. Shows each
-  key that can log in (type, size, fingerprint, comment, and any restrictions),
-  plus private keys stored in the user's `.ssh` folder. Private keys are
-  identified by fingerprint and never printed.
+- **SSH keys, grouped by user.** Covers every account, not just root. One table
+  lists each key that can log in (type, size, comment, dates, and fingerprint),
+  and another lists private keys stored in `.ssh` folders. Private keys are
+  identified by fingerprint and never printed. Key restrictions, such as
+  `command=`, are noted below the tables.
 - **Key dates.** Shows when each login key was last used, from the system
   journal, and when each key file last changed. SSH does not record when a login
   key was added.
@@ -53,6 +54,10 @@ apt install -y fail2ban
 | 1 | One or more warnings, listed in the summary at the end |
 | 2 | Could not run (not root, or `ssh-keygen` is missing) |
 
+The key tables fit an 80-column terminal by shortening comments and fingerprints.
+Widen the window to about 140 columns, or save the output to a file, to see full
+fingerprints.
+
 ### Turn off password login
 
 If SSH accepts passwords and you run the script in a terminal, it lists who can
@@ -94,7 +99,7 @@ Each run replaces the previous report.
 ## Limits
 
 - "Last used" goes back only as far as the system journal, whose start date is
-  shown in the report. `no login found` does not prove a key is unused.
+  shown in the report. `none found` does not prove a key is unused.
 - Keys supplied by `AuthorizedKeysCommand` or an SSH certificate authority are
   mentioned but not listed.
 - Users from a directory service such as LDAP appear only if `getent passwd`

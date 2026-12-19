@@ -90,14 +90,74 @@ password_method() {
 }
 
 # --- SSH keys ----------------------------------------------------------------
-# "256 SHA256:abc comment (ED25519)" -> "ED25519 256-bit  SHA256:abc  comment"
-format_fingerprint() {
-    awk '{
-        type = $NF; gsub(/[()]/, "", type)
-        bits = $1; fp = $2; $1 = $2 = $NF = ""
-        gsub(/^ +| +$/, "")
-        printf "%s %s-bit  %s  %s\n", type, bits, fp, ($0 == "" ? "(no comment)" : $0)
-    }' <<< "$1"
+# Table rows are fields joined by SEP, a character that clean() removes from
+# anything a user could have written.
+SEP=$'\037'
+declare -a LOGIN_ROWS=() PRIVATE_ROWS=() KEY_NOTES=()
+
+# Splits "256 SHA256:abc comment (ED25519)" into KEY_TYPE, KEY_FP, KEY_COMMENT.
+parse_fingerprint() {
+    local line bits
+    line="$(clean <<< "$1" | tr '\t' ' ')"
+    KEY_TYPE="${line##*\(}"
+    read -r bits KEY_FP KEY_COMMENT <<< "${line% (*}"
+    KEY_TYPE="${KEY_TYPE%)}"
+    # ED25519 keys are always 256-bit, so only show the size of other types.
+    [[ "$KEY_TYPE" == ED25519* ]] || KEY_TYPE+=" ${bits}"
+    [[ "$KEY_COMMENT" == "no comment" ]] && KEY_COMMENT="-"
+    return 0
+}
+
+shorten() {
+    if (( ${#1} > $2 )); then printf '%s...' "${1:0:$(( $2 - 3 ))}"; else printf '%s' "$1"; fi
+}
+
+# print_table HEADER_ROW ROW... The first column is the user, shown once per
+# group. The third (comment or file) and last (fingerprint) are shortened if the
+# terminal is too narrow.
+print_table() {
+    local -a widths=() cells=()
+    local row i last total=1 columns=0 rule="" line previous="" cell col min cut
+    for row in "$@"; do
+        IFS="$SEP" read -r -a cells <<< "$row"
+        for i in "${!cells[@]}"; do
+            (( ${#cells[i]} > ${widths[i]:-0} )) && widths[i]=${#cells[i]}
+        done
+    done
+    last=$(( ${#widths[@]} - 1 ))
+    for i in "${widths[@]}"; do (( total += i + 3 )); done
+
+    [[ -t 1 ]] && columns="$(stty size 2>/dev/null < /dev/tty | cut -d' ' -f2)"
+    if (( ${columns:-0} > 0 )); then
+        # Each pair is a column and the width to stop shrinking it at.
+        while read -r col min; do
+            cut=$(( total - columns ))
+            (( cut > widths[col] - min )) && cut=$(( widths[col] - min ))
+            (( cut > 0 )) && (( widths[col] -= cut, total -= cut ))
+        done <<< "${last} 20"$'\n'"2 10"$'\n'"${last} 14"
+    fi
+
+    for i in "${widths[@]}"; do
+        printf -v line '%*s' "$(( i + 2 ))" ''
+        rule+="+${line// /-}"
+    done
+    rule+="+"
+
+    for row in "$@"; do
+        IFS="$SEP" read -r -a cells <<< "$row"
+        [[ "${cells[0]}" != "$previous" ]] && printf '%s\n' "$rule"
+        line=""
+        for i in "${!cells[@]}"; do
+            cell="${cells[i]}"
+            (( i == 0 )) && [[ "$cell" == "$previous" ]] && cell=""
+            cell="$(shorten "$cell" "${widths[i]}")"
+            printf -v cell '| %-*s ' "${widths[i]}" "$cell"
+            line+="$cell"
+        done
+        printf '%s|\n' "$line"
+        previous="${cells[0]}"
+    done
+    printf '%s\n' "$rule"
 }
 
 file_date() { stat -L -c %y "$1" 2>/dev/null | cut -c1-10; }
@@ -116,9 +176,9 @@ fi
 
 KEY_RE='^(.*[[:space:]])?((ssh|ecdsa|sk-ssh|sk-ecdsa)-[A-Za-z0-9@.-]+[[:space:]]+AAAA.*)$'
 
-list_authorized_keys() {
-    local file="$1" user="$2" line options key fp hash invalid=0
-    printf '  Can log in with (%s, file last changed %s):\n' "$file" "$(file_date "$file")"
+read_authorized_keys() {
+    local file="$1" user="$2" line options key fp changed invalid=0
+    changed="$(file_date "$file")"
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -126,11 +186,10 @@ list_authorized_keys() {
             options="${BASH_REMATCH[1]}"
             key="${BASH_REMATCH[2]}"
             if fp="$(ssh-keygen -lf /dev/stdin <<< "$key" 2>/dev/null)"; then
-                printf '    - %s\n' "$(format_fingerprint "$fp" | clean)"
+                parse_fingerprint "$fp"
+                LOGIN_ROWS+=("${user}${SEP}${KEY_TYPE}${SEP}$(shorten "$KEY_COMMENT" 32)${SEP}${LAST_USED["$user $KEY_FP"]:-none found}${SEP}${changed}${SEP}${KEY_FP}")
                 options="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$options" | clean)"
-                [[ -n "$options" ]] && printf '        options: %s\n' "$options"
-                read -r _ hash _ <<< "$fp"
-                printf '        last used: %s\n' "${LAST_USED["$user $hash"]:-no login found}"
+                [[ -n "$options" ]] && KEY_NOTES+=("${user}: key ${KEY_FP} is restricted: ${options}")
                 (( KEY_COUNT += 1 ))
                 # A key tied to one command does not give a normal login.
                 [[ "$options" == *command=* ]] || (( SHELL_KEYS += 1 ))
@@ -140,23 +199,22 @@ list_authorized_keys() {
         (( invalid += 1 ))
     done < "$file"
     # Do not print these lines: the file could be a link to something private.
-    (( invalid )) && printf '    - %d line(s) that are not valid keys\n' "$invalid"
+    (( invalid )) && KEY_NOTES+=("${user}: ${invalid} line(s) in ${file} are not valid keys")
+    return 0
 }
 
-list_private_keys() {
-    local dir="$1" file fp shown=0
+read_private_keys() {
+    local dir="$1" user="$2" file fp name
     for file in "$dir"/*; do
         [[ -f "$file" && -r "$file" ]] || continue
         head -n 1 "$file" 2>/dev/null | tr -d '\0' | grep -q 'PRIVATE KEY' || continue
-        (( shown )) || printf '  Private keys stored in %s:\n' "$dir"
-        shown=1
         if fp="$(ssh-keygen -lf "$file" 2>/dev/null </dev/null)"; then
-            fp="$(format_fingerprint "$fp")"
+            parse_fingerprint "$fp"
         else
-            fp="(fingerprint unavailable)"
+            KEY_TYPE="unknown"; KEY_FP="unavailable"
         fi
-        printf '    - %s: %s\n        file last changed: %s\n' \
-            "${file##*/}" "$fp" "$(file_date "$file")" | clean
+        name="$(clean <<< "${file##*/}" | tr '\n\t' '  ' | sed 's/ *$//')"
+        PRIVATE_ROWS+=("${user}${SEP}${KEY_TYPE}${SEP}$(shorten "$name" 32)${SEP}$(file_date "$file")${SEP}${KEY_FP}")
     done
 }
 
@@ -183,7 +241,6 @@ while IFS=: read -r user _ uid _ _ home shell; do
     before=$KEY_COUNT
     SHELL_KEYS=0
     read -r -a pattern_list <<< "$patterns"
-    user_file="$(mktemp)" || exit 2
     for path in "${pattern_list[@]}"; do
         [[ "$path" == "none" ]] && continue
         path="${path//%h/"$home"}"
@@ -191,12 +248,9 @@ while IFS=: read -r user _ uid _ _ home shell; do
         path="${path//%U/"$uid"}"
         path="${path//%%/%}"
         [[ "$path" == /* ]] || path="${home%/}/$path"
-        # Written to a file, not $(...), so KEY_COUNT survives.
-        [[ -f "$path" && -s "$path" ]] && list_authorized_keys "$path" "$user" >> "$user_file"
+        [[ -f "$path" && -s "$path" ]] && read_authorized_keys "$path" "$user"
     done
-    list_private_keys "${home%/}/.ssh" >> "$user_file"
-    output="$(< "$user_file")"
-    rm -f "$user_file"
+    read_private_keys "${home%/}/.ssh" "$user"
 
     # Who could still log in if passwords were turned off?
     if (( can_login )); then
@@ -208,22 +262,30 @@ while IFS=: read -r user _ uid _ _ home shell; do
         fi
     fi
 
-    if [[ -n "$output" ]]; then
-        printf '\n%s (uid %s, shell %s): %d login key(s)\n%s\n' \
-            "$user" "$uid" "${shell:-none}" "$(( KEY_COUNT - before ))" "$output"
-    elif (( can_login )); then
-        NO_KEYS+=("$user")
-    fi
+    (( can_login && KEY_COUNT == before )) && NO_KEYS+=("$user")
 done < <(getent passwd | sort -t: -k3,3n)
 
-printf '\nTotal login keys: %d\n' "$KEY_COUNT"
-(( ${#NO_KEYS[@]} )) && printf 'Login users with no keys: %s\n' "${NO_KEYS[*]}"
+printf '\nLogin keys (who can log in to this server): %d\n' "$KEY_COUNT"
+if (( ${#LOGIN_ROWS[@]} )); then
+    print_table "USER${SEP}TYPE${SEP}COMMENT${SEP}LAST USED${SEP}CHANGED${SEP}FINGERPRINT" "${LOGIN_ROWS[@]}"
+fi
+
+if (( ${#PRIVATE_ROWS[@]} )); then
+    printf '\nPrivate keys stored in .ssh folders: %d\n' "${#PRIVATE_ROWS[@]}"
+    print_table "USER${SEP}TYPE${SEP}FILE${SEP}CHANGED${SEP}FINGERPRINT" "${PRIVATE_ROWS[@]}"
+fi
+
+printf '\n'
+(( ${#NO_KEYS[@]} )) && printf 'Login users with no login keys: %s\n' "${NO_KEYS[*]}"
+for note in "${KEY_NOTES[@]}"; do
+    info "$note"
+done
 if [[ -n "$LOG_START" ]]; then
     info "\"Last used\" comes from the system journal, which starts on ${LOG_START}"
 else
     info "\"Last used\" is unavailable because the system journal could not be read"
 fi
-info "SSH does not record when a login key was added, only when its file last changed"
+info "\"Changed\" is when the key's file last changed. SSH does not record when a login key was added"
 
 for setting in authorizedkeyscommand trustedusercakeys; do
     value="$(sshd_value "$setting" "$SSHD_GLOBAL")"
