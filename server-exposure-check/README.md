@@ -6,7 +6,8 @@ each one.
 ## Checks
 
 - **Ports open to the network**, with the program and the address it listens on.
-  Docker ports show the container name.
+  Docker ports show the container name, including ports Docker publishes with
+  firewall rules alone and no listening program.
 - **Concerns.** Warns about services that should rarely be open to a network, such
   as databases, caches, unencrypted Docker control, Telnet, and file sharing.
 - **Ports open to this server only**, which other machines cannot reach.

@@ -100,7 +100,25 @@ risk_of() {
 # --- Collect -----------------------------------------------------------------
 # One entry per port and program, merging IPv4 and IPv6. SCOPE is the widest
 # reach seen: 0 = this server only, 1 = one address, 2 = every address.
-declare -A SCOPE=() WHERE=()
+declare -A SCOPE=() WHERE=() DOCKER_SEEN=()
+
+# add_port KEY ADDRESS, where KEY is "port/protocol", SEP, and the program.
+add_port() {
+    local key="$1" addr="$2" scope where
+    if [[ "$addr" == 127.* || "$addr" == "::1" || "$addr" == ::ffff:127.* ]]; then
+        scope=0; where="this server only"
+    elif [[ "$addr" == "*" || "$addr" == "::" || "$addr" =~ ^(0\.){3}0$ ]]; then
+        scope=2; where="all addresses"
+    else
+        scope=1; where="$addr"
+    fi
+    if [[ -z "${SCOPE["$key"]:-}" ]] || (( scope > SCOPE["$key"] )); then
+        SCOPE["$key"]=$scope
+        WHERE["$key"]="$where"
+    elif (( scope == 1 && SCOPE["$key"] == 1 )) && [[ ", ${WHERE["$key"]}, " != *", ${where}, "* ]]; then
+        WHERE["$key"]+=", ${where}"
+    fi
+}
 
 while read -r proto _ _ _ local_addr _ process; do
     [[ -n "$local_addr" ]] || continue
@@ -114,24 +132,23 @@ while read -r proto _ _ _ local_addr _ process; do
     if [[ "$program" == "docker-proxy" ]]; then
         name="$(grep -E ":${port}->[0-9]+/${proto}" <<< "$containers" | head -n 1 | cut -d' ' -f1)"
         program="docker: ${name:-unknown container}"
+        DOCKER_SEEN["${port}/${proto}"]=1
     fi
 
-    if [[ "$addr" == 127.* || "$addr" == "::1" || "$addr" == ::ffff:127.* ]]; then
-        scope=0; where="this server only"
-    elif [[ "$addr" == "*" || "$addr" == "::" || "$addr" =~ ^(0\.){3}0$ ]]; then
-        scope=2; where="all addresses"
-    else
-        scope=1; where="$addr"
-    fi
-
-    key="${port}/${proto}${SEP}${program}"
-    if [[ -z "${SCOPE["$key"]:-}" ]] || (( scope > SCOPE["$key"] )); then
-        SCOPE["$key"]=$scope
-        WHERE["$key"]="$where"
-    elif (( scope == 1 && SCOPE["$key"] == 1 )) && [[ ", ${WHERE["$key"]}, " != *", ${where}, "* ]]; then
-        WHERE["$key"]+=", ${where}"
-    fi
+    add_port "${port}/${proto}${SEP}${program}" "$addr"
 done <<< "$sockets"
+
+# Docker can publish a port with firewall rules alone, leaving no listening
+# program for ss to show. Add any published port that is not listed yet.
+while read -r name published; do
+    for mapping in ${published//,/ }; do
+        [[ "$mapping" =~ ^(.*):([0-9]+)(-[0-9]+)?-\>[0-9-]+/([a-z]+)$ ]] || continue
+        # Already listed through its listening program.
+        [[ -n "${DOCKER_SEEN["${BASH_REMATCH[2]}/${BASH_REMATCH[4]}"]:-}" ]] && continue
+        addr="${BASH_REMATCH[1]//[\[\]]/}"
+        add_port "${BASH_REMATCH[2]}${BASH_REMATCH[3]}/${BASH_REMATCH[4]}${SEP}docker: ${name}" "$addr"
+    done
+done <<< "$containers"
 
 declare -a OPEN_ROWS=() LOCAL_ROWS=() RISKY=()
 while IFS= read -r key; do

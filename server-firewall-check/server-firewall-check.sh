@@ -131,7 +131,13 @@ analyze_ruleset() {
             for (i = 1; i <= n; i++) {
                 rule = list[i]
                 sub(/ ?comment ".*"$/, "", rule)
-                sub(/^counter packets [0-9]+ bytes [0-9]+ ?/, "", rule)
+                # Counting and logging do not decide anything, so skip past them.
+                do {
+                    before = rule
+                    sub(/^counter( packets [0-9]+ bytes [0-9]+)? ?/, "", rule)
+                    if (sub(/^log ?/, "", rule))
+                        while (sub(/^(prefix "[^"]*"|level [a-z]+|group [0-9]+|snaplen [0-9]+|queue-threshold [0-9]+|flags (all|tcp sequence,options|tcp sequence|tcp options|ip options|skuid|ether)) ?/, "", rule));
+                } while (rule != before)
                 if (rule == "drop" || rule ~ /^reject( |$)/) return "drop"
                 if (rule == "accept") return "accept"
                 if (rule == "return") return ""
@@ -169,6 +175,8 @@ analyze_ruleset() {
                 split(t, fam, " ")
                 print "CHAIN" sep fam[1] sep fam[2] sep name sep hook[t, name] sep (policy[t, name] == "" ? "accept" : policy[t, name]) sep total[t, name] + 0
                 if (hook[t, name] != "input" || type[t, name] != "filter") continue
+                # Bridge, ARP, and netdev tables do not filter connections to the server.
+                if (fam[1] != "ip" && fam[1] != "ip6" && fam[1] != "inet") continue
                 n = split(rules[t, name], list, "\n")
                 for (i = 1; i <= n; i++) print "RULE" sep fam[1] " " fam[2] " " name sep list[i]
                 result = verdict(t, name, 0)

@@ -56,5 +56,7 @@ Each run replaces the previous report.
 - For Proxmox, it shows whether the firewall is on, but not its rules. Those are
   in the Proxmox web interface.
 - Rules from the older iptables system get only a basic check.
+- Bridge, ARP, and netdev tables are listed but do not count as blocking incoming
+  connections.
 - The report shows your rules and any addresses in them. Remove those details
   before sharing it.

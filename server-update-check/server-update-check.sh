@@ -94,15 +94,35 @@ if ! plan="$(apt-get -s dist-upgrade 2>&1)"; then
     plan=""
 fi
 
+# Reads `apt-cache policy` output and prints each package that has a version
+# newer than the installed one in a security archive. apt names only the
+# newest version, so a security fix that a later update replaced would
+# otherwise not be counted. Versions are listed newest first, and "***" marks
+# the installed one.
+security_packages() {
+    awk '
+        /^[^ ]/ { name = $1; sub(/:$/, "", name); newer = 1; next }
+        /^ \*\*\* / { newer = 0; next }
+        newer && /^ +-?[0-9]+ +[^ ]+:\/\// && /[Ss]ecurity/ && !(name in seen) { seen[name] = 1; print name }'
+}
+
+mapfile -t pending < <(awk '/^Inst / { print $2 }' <<< "$plan")
+security_names=""
+if (( ${#pending[@]} )); then
+    security_names="$(limit 30 apt-cache policy "${pending[@]}" 2>/dev/null | security_packages | paste -sd' ' -)"
+fi
+
 # Output: security flag, package, installed version, new version
-mapfile -t UPDATES < <(awk -v sep="$SEP" '/^Inst / {
-    old = "(new)"
-    if ($3 ~ /^\[/) { old = $3; gsub(/[][]/, "", old) }
-    source = substr($0, index($0, "(") + 1)
-    split(source, part, " ")
-    security = (source ~ /[Ss]ecurity/) ? "yes" : "no"
-    print security sep $2 sep old sep part[1]
-}' <<< "$plan" | sort -t "$SEP" -k1,1r -k2,2)
+mapfile -t UPDATES < <(awk -v sep="$SEP" -v names="$security_names" '
+    BEGIN { n = split(names, list, " "); for (i = 1; i <= n; i++) known[list[i]] = 1 }
+    /^Inst / {
+        old = "(new)"
+        if ($3 ~ /^\[/) { old = $3; gsub(/[][]/, "", old) }
+        source = substr($0, index($0, "(") + 1)
+        split(source, part, " ")
+        security = (source ~ /[Ss]ecurity/ || $2 in known) ? "yes" : "no"
+        print security sep $2 sep old sep part[1]
+    }' <<< "$plan" | sort -t "$SEP" -k1,1r -k2,2)
 SECURITY_COUNT="$(printf '%s\n' "${UPDATES[@]}" | grep -c '^yes')"
 REMOVE_COUNT="$(grep -c '^Remv ' <<< "$plan")"
 

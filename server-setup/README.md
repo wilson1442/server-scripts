@@ -10,7 +10,8 @@ change, and you can skip any step.
 3. **Admin user.** Creates a user with `sudo` access, or makes an existing user an
    admin.
 4. **SSH key.** Adds a public key you paste in.
-5. **Automatic security updates**, through `unattended-upgrades`.
+5. **Automatic security updates**, through `unattended-upgrades`. Skipped if they
+   are already on.
 6. **fail2ban**, protecting SSH.
 7. **Firewall**, using ufw. Blocks incoming connections except SSH and the ports
    you choose.

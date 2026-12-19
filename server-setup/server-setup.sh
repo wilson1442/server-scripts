@@ -228,6 +228,12 @@ setup_auto_updates() {
         skip "Automatic updates (update Proxmox hosts by hand)"
         return
     fi
+    if is_installed unattended-upgrades \
+        && [[ "$(apt-config dump 2>/dev/null | sed -n 's/^APT::Periodic::Unattended-Upgrade "\(.*\)";$/\1/p' | tail -n 1)" =~ ^[1-9] ]] \
+        && systemctl -q is-enabled apt-daily-upgrade.timer 2>/dev/null; then
+        skip "Automatic security updates are already on"
+        return
+    fi
     if ! ask_yes 'Install security updates automatically every day?'; then
         skip "Automatic security updates"
         return

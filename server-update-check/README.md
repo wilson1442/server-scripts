@@ -5,7 +5,8 @@ Reports pending updates on Ubuntu, Debian, and Proxmox, and can install them.
 ## Checks
 
 - **Pending updates**, with security updates listed first. Warns if any security
-  updates are waiting.
+  updates are waiting. A security fix still counts when a later, ordinary update
+  has replaced it.
 - **Restart needed**, because an update asked for one or a newer kernel is
   installed than the one running.
 - **Automatic security updates**. Warns if they are off, except on Proxmox hosts,

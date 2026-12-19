@@ -122,5 +122,8 @@ Each run replaces the previous report.
 - Users from a directory service such as LDAP appear only if `getent passwd`
   lists them.
 - `Match` rules based on address, host, or port are mentioned but not evaluated.
+- Per-user settings are read only when the SSH configuration has `Match` rules,
+  and for at most 60 seconds in total. On a server with thousands of users, the
+  report says when later users were shown with the default settings.
 - The settings come from the files on disk. If they changed since the SSH server
   last reloaded, the running server may still use the old ones.

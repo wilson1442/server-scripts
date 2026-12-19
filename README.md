@@ -54,7 +54,8 @@ Open the menu, pick a script, and follow the prompts:
 The menu runs the copies in this repository, so you do not need to install a
 script to use it here. For `server-health-check`, choose **Set up or change
 settings** the first time. Press Ctrl+C to stop a running script and return to
-the menu.
+the menu. Each script's last result is shown under it until you quit. To turn off
+color, start it with `NO_COLOR=1`.
 
 To run a script by name or on a schedule, install it as described below.
 
@@ -99,8 +100,11 @@ set -a; . /opt/server-scripts/server-health-check/.env; set +a
 /usr/local/sbin/server-health-check.sh
 ```
 
-It prints each result and sends the report. It exits with a non-zero status if
-delivery fails.
+It prints each result and sends the report. The exit status is 0 if everything
+is OK, 1 if the report has warnings or critical results, and 2 if it could not
+run or could not send the report. If you scheduled it with systemd before this
+was added, run `install.sh` again so the timer does not count a report with
+warnings as a failed run.
 
 ### Schedule
 

@@ -85,10 +85,27 @@ fi
 # Value of setting $1 in `sshd -T` output $2.
 sshd_value() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' <<< "$2"; }
 
+# Settings differ between users only if the configuration has a Match rule, or
+# includes a file from somewhere this cannot look.
+HAS_MATCH=0
+if grep -RqsiE '^[[:space:]]*Match[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d \
+    || grep -RhsiE '^[[:space:]]*Include[[:space:]]' /etc/ssh/sshd_config /etc/ssh/sshd_config.d \
+        | grep -qvE '[[:space:]]"?(/etc/ssh/)?sshd_config\.d/\*\.conf"?[[:space:]]*$'; then
+    HAS_MATCH=1
+fi
+
 # Effective settings for one user, so "Match User" and "Match Group" apply.
+# Asking sshd once per user is slow on servers with thousands of directory
+# users, so it is skipped when there are no Match rules and stops after
+# USER_LOOKUP_LIMIT seconds in total.
+USER_LOOKUP_LIMIT=60
+USER_LOOKUP_STOPPED=0
 sshd_for_user() {
     [[ -n "$SSHD_GLOBAL" ]] || return 0
-    limit 10 sshd -T -C "user=$1,host=unknown,addr=::" 2>/dev/null || printf '%s\n' "$SSHD_GLOBAL"
+    if (( HAS_MATCH && SECONDS - USER_LOOKUP_START <= USER_LOOKUP_LIMIT )); then
+        limit 10 sshd -T -C "user=$1,host=unknown,addr=::" 2>/dev/null && return 0
+    fi
+    printf '%s\n' "$SSHD_GLOBAL"
 }
 
 # How config $1 accepts passwords: "password", "keyboard-interactive" or "".
@@ -278,8 +295,10 @@ if timed_out "$?"; then
     USER_LIST="$(sort -t: -k3,3n /etc/passwd)"
 fi
 
+USER_LOOKUP_START=$SECONDS
 while IFS=: read -r user _ uid _ _ home shell; do
     config="$(sshd_for_user "$user")"
+    (( HAS_MATCH && SECONDS - USER_LOOKUP_START > USER_LOOKUP_LIMIT )) && USER_LOOKUP_STOPPED=1
 
     can_login=1
     [[ "$shell" =~ (nologin|false|sync|shutdown|halt)$ ]] && can_login=0
@@ -354,6 +373,9 @@ elif [[ -n "$LOG_START" ]]; then
     info "\"Last used\" comes from the system journal, which starts on ${LOG_START}"
 else
     info "\"Last used\" is unavailable because the system journal could not be read"
+fi
+if (( USER_LOOKUP_STOPPED )); then
+    info "There are many users, so per-user SSH settings (Match rules) were only read for the first ${USER_LOOKUP_LIMIT} seconds. Later users are shown with the default settings"
 fi
 info "\"Changed\" is when the key's file last changed. SSH does not record when a login key was added"
 
