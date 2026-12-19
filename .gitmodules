@@ -1,0 +1,3 @@
+[submodule "server-health-check"]
+	path = server-health-check
+	url = https://github.com/wilson1442/server-health-check.git

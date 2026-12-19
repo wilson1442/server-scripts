@@ -1,0 +1,16 @@
+# Local configuration and secrets; commit a blank .env.example instead
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+id_*
+credentials*
+secrets*
+
+# Runtime output
+*.log
+
+# Local Claude Code settings
+.claude/settings.local.json
+CLAUDE.local.md
