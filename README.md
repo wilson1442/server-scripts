@@ -8,7 +8,7 @@ README.
 
 | Script | What it does | Runs on | Installed to |
 |---|---|---|---|
-| [server-health-check](https://github.com/wilson1442/server-health-check) | Checks load, memory, disks, SMART, RAID, ZFS, network, and swap, then sends one report to Telegram | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-health-check.sh` |
+| [server-health-check](https://github.com/wilson1442/server-health-check) | Checks load, memory, disks, SMART, RAID, ZFS, network, and swap, then sends one report by Telegram, Discord, webhook, or email | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-health-check.sh` |
 
 ## Paths
 
@@ -42,25 +42,35 @@ git -C /opt/server-scripts submodule update --init
 
 ### Install
 
+The installer asks a few questions, then sets everything up:
+
 ```bash
-apt install -y curl iproute2 procps util-linux smartmontools mdadm cron
 cd /opt/server-scripts/server-health-check
-install -m 0755 server-health-check.sh /usr/local/sbin/server-health-check.sh
+./install.sh
 ```
+
+It will:
+
+1. Install any missing packages and copy the script to
+   `/usr/local/sbin/server-health-check.sh`.
+2. Offer to schedule it with systemd. If you decline, it prints a line to add to
+   root's crontab instead.
+3. Ask where to send reports (Telegram, Discord, webhook, or email) and save the
+   credentials to `.env`, readable by root only.
 
 ### Configure
 
-Create the settings file, then fill in `TELEGRAM_BOT_TOKEN` and
-`TELEGRAM_CHAT_ID`:
+Run `./install.sh` again to change the channel or schedule, or edit the settings
+directly:
 
 ```bash
-cp -n .env.example .env
-chmod 600 .env
-nano .env
+nano /opt/server-scripts/server-health-check/.env
 ```
 
 The [script's README](https://github.com/wilson1442/server-health-check#readme)
-explains how to create the bot and find the chat ID.
+covers the settings for each channel, manual installation, and the warning
+thresholds. Its examples assume a standalone copy in `/opt/server-health-check`;
+with this repo, use `/opt/server-scripts/server-health-check` instead.
 
 ### Run
 
@@ -74,16 +84,19 @@ delivery fails.
 
 ### Schedule
 
-Open root's crontab with `crontab -e` and add this line to run it every four
-hours:
+If you chose systemd in the installer, check the schedule and past runs with:
+
+```bash
+systemctl list-timers server-health-check.timer
+journalctl -u server-health-check
+```
+
+To use cron instead, open root's crontab with `crontab -e` and add this line to
+run it every four hours:
 
 ```cron
 0 */4 * * * set -a; . /opt/server-scripts/server-health-check/.env; set +a; /usr/local/sbin/server-health-check.sh >> /var/log/health-check.log 2>&1
 ```
-
-The script's README also covers systemd timers and the warning thresholds. Its
-examples assume a standalone copy in `/opt/server-health-check`; with this repo,
-use `/opt/server-scripts/server-health-check` instead.
 
 ## Update
 
