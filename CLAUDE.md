@@ -65,6 +65,13 @@ start.sh              interactive menu that runs the scripts
 - Use LF line endings. `.gitattributes` enforces this for files in this repo.
 - Mark scripts executable in git: `git add --chmod=+x <file>`.
 
+- Each script must work alone once copied to `/usr/local/sbin`, so do not add a
+  shared library. Copy the small helpers (`warn`, `limit`, `print_table`) instead.
+- Give calls that could hang, such as services, the network, or large logs, a
+  time limit.
+- `server-setup` is the only script meant to configure a server. It asks before
+  each step and leaves finished steps alone.
+
 ## Install paths
 
 | What | Where |
@@ -78,8 +85,9 @@ start.sh              interactive menu that runs the scripts
 
 Update the root `README.md` in the same commit whenever a script is added,
 renamed, or removed, or its install, settings, or usage changes. Each script
-needs a row in the **Scripts** table, a section covering install, configure, run,
-and schedule, and its reinstall command under **Update**.
+needs a row in the **Scripts** table, how to install and run it, and its reinstall
+command under **Update**. Full details, scheduling, and limits go in the script's
+own README.
 
 Document only what is pushed. For the submodule, that means the pinned commit.
 

@@ -10,6 +10,10 @@ README.
 |---|---|---|---|
 | [server-health-check](https://github.com/wilson1442/server-health-check) | Checks load, memory, disks, SMART, RAID, ZFS, network, and swap, then sends one report by Telegram, Discord, webhook, or email | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-health-check.sh` |
 | [server-security-check](server-security-check/) | Lists SSH keys and their dates by user, warns if SSH accepts passwords and offers to turn them off, and shows fail2ban jails and their settings | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-security-check.sh` |
+| [server-update-check](server-update-check/) | Lists pending updates with security updates first, says whether a restart is needed, and offers to install updates | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-update-check.sh` |
+| [server-exposure-check](server-exposure-check/) | Lists open network ports and the program behind each, and warns about risky ones such as databases | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-exposure-check.sh` |
+| [server-firewall-check](server-firewall-check/) | Shows whether a firewall blocks incoming connections, its nftables rules, and whether it survives a restart | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-firewall-check.sh` |
+| [server-setup](server-setup/) | Sets up a new server step by step: updates, admin user, SSH key, fail2ban, and firewall | Ubuntu, Debian, Proxmox | Run from the menu |
 
 ## Paths
 
@@ -145,6 +149,44 @@ add:
 0 8 * * 1 umask 077; /usr/local/sbin/server-security-check.sh > /var/log/security-check.log 2>&1
 ```
 
+## Update, exposure, and firewall checks
+
+Three more reports with nothing to configure. The exposure and firewall checks
+are read-only. The update check installs updates only if you say yes.
+
+### Install
+
+```bash
+cd /opt/server-scripts
+for name in server-update-check server-exposure-check server-firewall-check; do
+    install -m 0755 "$name/$name.sh" "/usr/local/sbin/$name.sh"
+done
+```
+
+### Run
+
+```bash
+/usr/local/sbin/server-update-check.sh
+/usr/local/sbin/server-exposure-check.sh
+/usr/local/sbin/server-firewall-check.sh
+```
+
+Each ends with a summary of warnings. For scheduling and details, see the README
+for the [update](server-update-check/README.md),
+[exposure](server-exposure-check/README.md), and
+[firewall](server-firewall-check/README.md) checks.
+
+## server-setup
+
+For new servers. It asks before every change, so run it in a terminal:
+
+```bash
+/opt/server-scripts/server-setup/server-setup.sh
+```
+
+Read [how it avoids locking you out](server-setup/README.md#avoiding-lockout)
+first. Afterwards, run `server-security-check` to turn off SSH passwords.
+
 ## Update
 
 Pull the latest versions, then reinstall each script you use:
@@ -155,6 +197,9 @@ git pull --ff-only
 git submodule update --init
 install -m 0755 server-health-check/server-health-check.sh /usr/local/sbin/server-health-check.sh
 install -m 0755 server-security-check/server-security-check.sh /usr/local/sbin/server-security-check.sh
+for name in server-update-check server-exposure-check server-firewall-check; do
+    install -m 0755 "$name/$name.sh" "/usr/local/sbin/$name.sh"
+done
 ```
 
 Your `.env` files are not touched by updates.

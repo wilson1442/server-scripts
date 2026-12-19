@@ -17,6 +17,10 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SCRIPTS=(
     "server-health-check|Check CPU, memory, disks, RAID, ZFS, and network, then send a report"
     "server-security-check|List SSH keys, check password login, and show fail2ban jails"
+    "server-update-check|List pending updates, check for a needed restart, and offer to install"
+    "server-exposure-check|List open network ports and the program behind each"
+    "server-firewall-check|Show firewall status and nftables rules"
+    "server-setup|Set up a new server: updates, admin user, SSH key, fail2ban, firewall"
 )
 
 if [[ ! -t 0 || ! -t 1 ]]; then
