@@ -114,6 +114,9 @@ Each run replaces the previous report.
   key before turning off passwords.
 - "Last used" goes back only as far as the system journal, whose start date is
   shown in the report. `none found` does not prove a key is unused.
+- Slow steps have time limits so the report cannot hang. Reading the journal stops
+  after 20 seconds, newest entries first. The report says when a step was cut
+  short or a home folder or fail2ban did not respond.
 - Keys supplied by `AuthorizedKeysCommand` or an SSH certificate authority are
   mentioned but not listed.
 - Users from a directory service such as LDAP appear only if `getent passwd`

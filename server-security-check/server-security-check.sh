@@ -46,6 +46,14 @@ ok()      { printf '[ OK ] %s\n' "$1"; }
 info()    { printf '[INFO] %s\n' "$1"; }
 warn()    { printf '[WARN] %s\n' "$1"; ISSUES+=("$1"); }
 
+# Runs a command with a time limit in seconds, so one stuck service cannot hang
+# the report. Exit status is 124 or 137 if it ran out of time.
+limit() { timeout --foreground -k 2 "$@"; }
+timed_out() { [[ "$1" == 124 || "$1" == 137 ]]; }
+
+# Says what is happening during slow steps, only when someone is watching.
+progress() { if [[ -t 1 ]]; then printf '... %s\n' "$1"; fi; }
+
 # Users control their key comments, so drop control characters before printing.
 clean() { tr -d '\000-\010\013-\037\177'; }
 
@@ -67,8 +75,9 @@ if command -v sshd &>/dev/null; then
     if [[ ! -d /run/sshd ]] && mkdir -m 0755 /run/sshd 2>/dev/null; then
         MADE_RUN_DIR=1
     fi
-    if ! SSHD_GLOBAL="$(sshd -T 2>&1)"; then
+    if ! SSHD_GLOBAL="$(limit 10 sshd -T 2>&1)"; then
         SSHD_ERROR="$(tail -n 1 <<< "$SSHD_GLOBAL")"
+        SSHD_ERROR="${SSHD_ERROR:-sshd -T failed or did not respond}"
         SSHD_GLOBAL=""
     fi
 fi
@@ -79,7 +88,7 @@ sshd_value() { awk -v k="$1" '$1 == k { $1 = ""; sub(/^ /, ""); print; exit }' <
 # Effective settings for one user, so "Match User" and "Match Group" apply.
 sshd_for_user() {
     [[ -n "$SSHD_GLOBAL" ]] || return 0
-    sshd -T -C "user=$1,host=unknown,addr=::" 2>/dev/null || printf '%s\n' "$SSHD_GLOBAL"
+    limit 10 sshd -T -C "user=$1,host=unknown,addr=::" 2>/dev/null || printf '%s\n' "$SSHD_GLOBAL"
 }
 
 # How config $1 accepts passwords: "password", "keyboard-interactive" or "".
@@ -172,16 +181,28 @@ print_table() {
 file_date() { stat -L -c %y "$1" 2>/dev/null | cut -c1-10; }
 
 # Last login per user and key, from the journal. _COMM is set by the system, so
-# other users cannot fake these entries.
+# other users cannot fake these entries. Big journals can take minutes to read, so
+# read newest first and stop at the limit: the latest logins are found either way.
+JOURNAL_LIMIT=20
 declare -A LAST_USED=()
 LOG_START=""
-if command -v journalctl &>/dev/null; then
-    LOG_START="$(journalctl -q --no-pager -o short-iso 2>/dev/null | head -n 1 | cut -c1-10)"
+JOURNAL_PARTIAL=0
+
+read_journal() {
+    local logins status log_date log_user log_fp
+    command -v journalctl &>/dev/null || return 0
+    progress "Reading SSH logins from the system journal (up to ${JOURNAL_LIMIT} seconds)"
+    LOG_START="$(limit 5 journalctl -q --no-pager -o short-iso 2>/dev/null | head -n 1 | cut -c1-10)"
+    logins="$(limit "$JOURNAL_LIMIT" journalctl -q --no-pager -r -o short-iso _COMM=sshd _COMM=sshd-session 2>/dev/null \
+        | sed -nE 's/^([0-9-]{10})T.*: Accepted publickey for ([^ ]+) from .* (SHA256:[^ ]+).*$/\1 \2 \3/p')"
+    status=$?
+    timed_out "$status" && JOURNAL_PARTIAL=1
     while read -r log_date log_user log_fp; do
-        LAST_USED["${log_user} ${log_fp}"]="$log_date"
-    done < <(journalctl -q --no-pager -o short-iso _COMM=sshd _COMM=sshd-session 2>/dev/null \
-        | sed -nE 's/^([0-9-]{10})T.*: Accepted publickey for ([^ ]+) from .* (SHA256:[^ ]+).*$/\1 \2 \3/p')
-fi
+        [[ -n "$log_fp" && -z "${LAST_USED["$log_user $log_fp"]:-}" ]] \
+            && LAST_USED["$log_user $log_fp"]="$log_date"
+    done <<< "$logins"
+    return 0
+}
 
 KEY_RE='^(.*[[:space:]])?((ssh|ecdsa|sk-ssh|sk-ecdsa)-[A-Za-z0-9@.-]+[[:space:]]+AAAA.*)$'
 
@@ -243,11 +264,19 @@ read_private_keys() {
 }
 
 section "SSH KEYS BY USER"
+read_journal
+progress "Checking each user's keys"
 
 KEY_COUNT=0
 SHELL_KEYS=0
 declare -a NO_KEYS=() PASSWORD_USERS=() KEY_USERS=() NO_KEY_LOGIN=()
 GLOBAL_METHOD="$(password_method "$SSHD_GLOBAL")"
+
+USER_LIST="$(limit 20 getent passwd | sort -t: -k3,3n)"
+if timed_out "$?"; then
+    warn "Listing users timed out, so only local users were checked"
+    USER_LIST="$(sort -t: -k3,3n /etc/passwd)"
+fi
 
 while IFS=: read -r user _ uid _ _ home shell; do
     config="$(sshd_for_user "$user")"
@@ -257,6 +286,14 @@ while IFS=: read -r user _ uid _ _ home shell; do
 
     if (( can_login )) && [[ -z "$GLOBAL_METHOD" && -n "$(password_method "$config")" ]]; then
         PASSWORD_USERS+=("$user")
+    fi
+
+    # A home folder on an unreachable network share would block every read.
+    limit 5 stat "${home%/}/.ssh/." &>/dev/null
+    if timed_out "$?"; then
+        warn "Could not check SSH keys for ${user}: ${home} did not respond"
+        (( can_login )) && NO_KEY_LOGIN+=("$user")
+        continue
     fi
 
     patterns="$(sshd_value authorizedkeysfile "$config")"
@@ -294,7 +331,7 @@ while IFS=: read -r user _ uid _ _ home shell; do
     fi
 
     (( can_login && KEY_COUNT == before )) && NO_KEYS+=("$user")
-done < <(getent passwd | sort -t: -k3,3n)
+done <<< "$USER_LIST"
 
 printf '\nLogin keys (who can log in to this server): %d\n' "$KEY_COUNT"
 if (( ${#LOGIN_ROWS[@]} )); then
@@ -311,7 +348,9 @@ printf '\n'
 for note in "${KEY_NOTES[@]}"; do
     info "$note"
 done
-if [[ -n "$LOG_START" ]]; then
+if (( JOURNAL_PARTIAL )); then
+    info "The system journal is large, so reading stopped after ${JOURNAL_LIMIT} seconds. Keys showing \"none found\" may have older logins"
+elif [[ -n "$LOG_START" ]]; then
     info "\"Last used\" comes from the system journal, which starts on ${LOG_START}"
 else
     info "\"Last used\" is unavailable because the system journal could not be read"
@@ -359,17 +398,19 @@ fi
 # --- fail2ban ----------------------------------------------------------------
 section "FAIL2BAN"
 
+f2b() { limit 10 fail2ban-client "$@"; }
+
 # First line of a setting, or "unknown".
 jail_get() {
     local value
-    value="$(fail2ban-client get "$@" 2>/dev/null | head -n 1)"
+    value="$(f2b get "$@" 2>/dev/null | head -n 1)"
     printf '%s' "${value:-unknown}"
 }
 
 # Join the "|- item" / "`- item" lines of a setting, or "none".
 jail_list() {
     local value
-    value="$(fail2ban-client get "$@" 2>/dev/null \
+    value="$(f2b get "$@" 2>/dev/null \
         | sed -n 's/^[|`]-[[:space:]]*//p' | paste -sd, - | sed 's/,/, /g')"
     printf '%s' "${value:-none}"
 }
@@ -387,8 +428,8 @@ duration() {
 
 show_jail() {
     local jail="$1" status actions action port files
-    status="$(fail2ban-client status "$jail" 2>/dev/null)"
-    actions="$(fail2ban-client get "$jail" actions 2>/dev/null | tail -n +2 | paste -sd' ' -)"
+    status="$(f2b status "$jail" 2>/dev/null)"
+    actions="$(f2b get "$jail" actions 2>/dev/null | tail -n +2 | paste -sd' ' -)"
     files="$(grep -lsF "[${jail}]" /etc/fail2ban/jail.conf /etc/fail2ban/jail.d/*.conf \
         /etc/fail2ban/jail.local /etc/fail2ban/jail.d/*.local | paste -sd' ' -)"
 
@@ -403,7 +444,7 @@ show_jail() {
     printf '  Ignored IPs:  %s\n' "$(jail_list "$jail" ignoreip)"
     printf '  Actions:      %s\n' "${actions:-none}"
     for action in ${actions//,/ }; do
-        port="$(fail2ban-client get "$jail" action "$action" port 2>/dev/null)" \
+        port="$(f2b get "$jail" action "$action" port 2>/dev/null)" \
             && printf '  Ports:        %s (%s)\n' "$port" "$action"
     done
     printf '  Banned:       %s now, %s total\n' \
@@ -412,13 +453,21 @@ show_jail() {
     printf '  Defined in:   %s\n' "${files:-unknown}"
 }
 
+F2B_STATUS=0
+if command -v fail2ban-client &>/dev/null; then
+    f2b ping &>/dev/null
+    F2B_STATUS=$?
+fi
+
 if ! command -v fail2ban-client &>/dev/null; then
     warn "fail2ban is NOT installed (install it with: apt install fail2ban)"
-elif ! fail2ban-client ping &>/dev/null; then
+elif timed_out "$F2B_STATUS"; then
+    warn "fail2ban is installed but NOT responding (check: systemctl status fail2ban)"
+elif (( F2B_STATUS != 0 )); then
     warn "fail2ban is installed but NOT running (check: systemctl status fail2ban)"
 else
     ok "fail2ban is installed and running"
-    jails="$(fail2ban-client status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ',')"
+    jails="$(f2b status 2>/dev/null | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ',')"
     read -r -a jail_names <<< "$jails"
     if (( ${#jail_names[@]} == 0 )); then
         warn "fail2ban has no active jails"
