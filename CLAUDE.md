@@ -34,12 +34,15 @@ in a later commit is not enough.
 ## Layout
 
 ```text
+start.sh              interactive menu that runs the scripts
 <script-name>/
   <script-name>.sh    the script
   .env.example        blank settings, if it needs any
   README.md           what it does, install, configure, run, schedule
 ```
 
+- Add every new script to the `SCRIPTS` list in `start.sh`. The menu loads the
+  script's `.env` and offers its `install.sh` if those files exist.
 - New scripts are ordinary folders in this repo, named in kebab-case.
 - `server-health-check/` is a git submodule with its own repository. Follow its
   `AGENTS.md`. Commit and push changes there first, then commit the updated
@@ -83,6 +86,7 @@ Document only what is pushed. For the submodule, that means the pinned commit.
 ## Before finishing
 
 ```bash
+bash -n start.sh
 bash -n <script-name>/<script-name>.sh
 shellcheck <script-name>/<script-name>.sh   # when available
 ```

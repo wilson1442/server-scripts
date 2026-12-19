@@ -39,6 +39,21 @@ with:
 git -C /opt/server-scripts submodule update --init
 ```
 
+## Quick start
+
+Open the menu, pick a script, and follow the prompts:
+
+```bash
+/opt/server-scripts/start.sh
+```
+
+The menu runs the copies in this repository, so you do not need to install a
+script to use it here. For `server-health-check`, choose **Set up or change
+settings** the first time. Press Ctrl+C to stop a running script and return to
+the menu.
+
+To run a script by name or on a schedule, install it as described below.
+
 ## server-health-check
 
 ### Install
