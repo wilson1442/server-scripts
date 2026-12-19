@@ -32,6 +32,15 @@ fi
 
 declare -a ISSUES=()
 
+# Color only in a terminal, so logs stay plain. NO_COLOR=1 turns it off.
+ALERT="" RED="" YELLOW="" RESET=""
+if [[ -t 1 && -z "${NO_COLOR:-}" && "${TERM:-dumb}" != "dumb" ]]; then
+    ALERT=$'\033[1;97;41m'  # bold white on red
+    RED=$'\033[1;31m'
+    YELLOW=$'\033[1;33m'
+    RESET=$'\033[0m'
+fi
+
 section() { printf '\n=== %s ===\n' "$1"; }
 ok()      { printf '[ OK ] %s\n' "$1"; }
 info()    { printf '[INFO] %s\n' "$1"; }
@@ -472,6 +481,18 @@ turn_off_passwords() {
     return 1
 }
 
+# Prints each line in a solid block, with a border so it stands out without color.
+print_alert() {
+    local line border
+    printf -v border '%*s' 68 ''
+    border="${border// /*}"
+    printf '%s%s%s\n' "$ALERT" "$border" "$RESET"
+    for line in "$@"; do
+        printf '%s* %-64s *%s\n' "$ALERT" "$line" "$RESET"
+    done
+    printf '%s%s%s\n' "$ALERT" "$border" "$RESET"
+}
+
 offer_password_fix() {
     local reply methods me
     methods="$(sshd_value authenticationmethods "$SSHD_GLOBAL")"
@@ -482,8 +503,9 @@ offer_password_fix() {
         return
     fi
     if (( ${#KEY_USERS[@]} == 0 )); then
-        printf '[STOP] Password login cannot be turned off yet: no user has a working SSH key.\n'
-        printf 'Turning it off now would lock everyone out of SSH.\n\n'
+        print_alert "STOP: PASSWORD LOGIN CANNOT BE TURNED OFF YET" \
+            "No user on this server has a working SSH key."
+        printf '%sTurning it off now would lock everyone out of SSH.%s\n\n' "$RED" "$RESET"
         printf 'Add a key first. From your own computer, run:\n'
         printf '  ssh-copy-id <user>@<this-server>\n'
         printf 'Check that you can log in with it, then run this script again.\n'
@@ -491,18 +513,19 @@ offer_password_fix() {
     fi
 
     printf 'SSH accepts passwords. You can turn them off here.\n\n'
-    printf '*** WARNING: YOU MUST HAVE A WORKING SSH KEY BEFORE YOU DO THIS. ***\n'
-    printf 'Without one, you will be locked out of SSH on this server.\n\n'
+    print_alert "WARNING: YOU MUST HAVE A WORKING SSH KEY BEFORE YOU DO THIS" \
+        "Without one, you will be LOCKED OUT of SSH on this server."
+    printf '\n'
     printf 'If you turn passwords off:\n'
     printf '  Can still log in with a key:  %s\n' "${KEY_USERS[*]}"
     printf '  Cannot log in over SSH:       %s\n' "${NO_KEY_LOGIN[*]:-none}"
     # The account this person logged in with, even when using sudo or su.
     me="${SUDO_USER:-$(logname 2>/dev/null || id -un)}"
     if [[ " ${KEY_USERS[*]} " != *" ${me} "* ]]; then
-        printf '\n[WARN] You are logged in as %s, which has NO working SSH key.\n' "$me"
-        printf 'Continue only if you can log in as one of the users with a key.\n'
+        printf '\n%s[WARN] You are logged in as %s, which has NO working SSH key.\n' "$RED" "$me"
+        printf 'Continue only if you can log in as one of the users with a key.%s\n' "$RESET"
     fi
-    printf '\nTest your key in a second window before you continue.\n'
+    printf '\n%sTest your key in a second window before you continue.%s\n' "$YELLOW" "$RESET"
     read -r -p 'Turn off SSH password authentication now? (y/N) ' reply || reply=""
     if [[ ! "${reply,,}" =~ ^(y|yes)$ ]]; then
         printf 'No changes made.\n'
@@ -513,7 +536,7 @@ offer_password_fix() {
         printf '[WARN] Could not turn off password authentication. The SSH settings were put back.\n' >&2
         return
     fi
-    printf 'Keep this session open and test a new SSH login before you disconnect.\n'
+    printf '%sKeep this session open and test a new SSH login before you disconnect.%s\n' "$YELLOW" "$RESET"
     printf '\nRunning the check again...\n'
     cleanup  # exec skips the exit trap
     exec bash "${BASH_SOURCE[0]}"
