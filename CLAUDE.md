@@ -54,7 +54,10 @@ in a later commit is not enough.
 - Set `PATH` explicitly so cron and systemd behave like an interactive shell.
 - Make scripts safe to run repeatedly. Check for root when it is required.
 - Ask for confirmation before destructive actions, or require an explicit flag.
-  Checks must be read-only.
+  Checks must be read-only unless the user agrees to a fix at a prompt. Never
+  prompt when there is no terminal, such as under cron.
+- When changing SSH or firewall settings, guard against lockout: validate first,
+  and restore the old settings on failure.
 - Exit non-zero on failure, with errors on stderr.
 - Use LF line endings. `.gitattributes` enforces this for files in this repo.
 - Mark scripts executable in git: `git add --chmod=+x <file>`.

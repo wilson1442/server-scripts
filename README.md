@@ -9,7 +9,7 @@ README.
 | Script | What it does | Runs on | Installed to |
 |---|---|---|---|
 | [server-health-check](https://github.com/wilson1442/server-health-check) | Checks load, memory, disks, SMART, RAID, ZFS, network, and swap, then sends one report by Telegram, Discord, webhook, or email | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-health-check.sh` |
-| [server-security-check](server-security-check/) | Lists SSH keys by user, warns if SSH accepts passwords, and shows fail2ban jails and their settings | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-security-check.sh` |
+| [server-security-check](server-security-check/) | Lists SSH keys and their dates by user, warns if SSH accepts passwords and offers to turn them off, and shows fail2ban jails and their settings | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-security-check.sh` |
 
 ## Paths
 
@@ -101,7 +101,8 @@ run it every four hours:
 
 ## server-security-check
 
-Prints a report and changes no settings. There is nothing to configure.
+Prints a report. It changes nothing unless you answer yes when it offers to turn
+off SSH passwords. There is nothing to configure.
 
 ### Install
 
@@ -117,7 +118,8 @@ install -m 0755 server-security-check.sh /usr/local/sbin/server-security-check.s
 ```
 
 Warnings are repeated in a summary at the end, and the exit status is 1 if there
-are any. The [script's README](server-security-check/README.md) lists every check.
+are any. The [script's README](server-security-check/README.md) lists every check
+and explains [turning off password login](server-security-check/README.md#turn-off-password-login).
 
 ### Schedule
 

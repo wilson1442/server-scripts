@@ -1,7 +1,8 @@
 # Server Security Check
 
-A read-only Bash report on SSH access and fail2ban for Ubuntu, Debian, and
-Proxmox hosts. It prints to the terminal and changes no settings.
+A Bash report on SSH access and fail2ban for Ubuntu, Debian, and Proxmox hosts.
+It prints to the terminal and only reads settings, with one exception: if SSH
+accepts passwords, it can [turn them off](#turn-off-password-login) after asking.
 
 ## Checks
 
@@ -9,6 +10,9 @@ Proxmox hosts. It prints to the terminal and changes no settings.
   key that can log in (type, size, fingerprint, comment, and any restrictions),
   plus private keys stored in the user's `.ssh` folder. Private keys are
   identified by fingerprint and never printed.
+- **Key dates.** Shows when each login key was last used, from the system
+  journal, and when each key file last changed. SSH does not record when a login
+  key was added.
 - **SSH password authentication.** Warns if it is on, including when it is on
   only for certain users, or when passwords still work through
   `KbdInteractiveAuthentication`. Also shows `PermitRootLogin`.
@@ -49,6 +53,30 @@ apt install -y fail2ban
 | 1 | One or more warnings, listed in the summary at the end |
 | 2 | Could not run (not root, or `ssh-keygen` is missing) |
 
+### Turn off password login
+
+If SSH accepts passwords and you run the script in a terminal, it lists who can
+still log in with a key and who would lose access, then asks whether to turn
+passwords off. The default answer is no. If you answer yes, it:
+
+1. Sets `PasswordAuthentication` and `KbdInteractiveAuthentication` to `no` in
+   `/etc/ssh/sshd_config.d/00-disable-password-auth.conf`. If that has no effect,
+   it uses the top of `/etc/ssh/sshd_config` and saves a backup next to it.
+2. Checks that passwords are off in the new settings, then reloads SSH. If either
+   step fails, it puts the old settings back.
+3. Runs the whole check again.
+
+Keep your session open and test a new login before you disconnect. To undo the
+change, delete the file from step 1 or restore the backup, then run
+`systemctl reload ssh`.
+
+It does not ask when:
+
+- no user has a usable login key, because you could be locked out
+- `AuthenticationMethods` is set, as with some two-factor logins
+- passwords are on only for certain users, through `Match` rules
+- it runs from cron or systemd, or its output is piped
+
 The report names users, keys, and ignored IP addresses. Remove those details
 before sharing it.
 
@@ -65,6 +93,8 @@ Each run replaces the previous report.
 
 ## Limits
 
+- "Last used" goes back only as far as the system journal, whose start date is
+  shown in the report. `no login found` does not prove a key is unused.
 - Keys supplied by `AuthorizedKeysCommand` or an SSH certificate authority are
   mentioned but not listed.
 - Users from a directory service such as LDAP appear only if `getent passwd`

@@ -2,7 +2,7 @@
 ###############################################################################
 # server-security-check.sh
 # Prints a security report covering:
-#   - SSH keys for every user, grouped by user
+#   - SSH keys for every user, grouped by user, with dates
 #   - whether SSH accepts passwords
 #   - whether fail2ban is installed and running, with each jail's settings
 #
@@ -10,7 +10,9 @@
 # USAGE:         server-security-check.sh
 # EXIT STATUS:   0 = no warnings, 1 = warnings found, 2 = could not run
 #
-# It changes no settings. Private keys are never printed, only fingerprints.
+# It only reads settings, with one exception: if SSH accepts passwords and the
+# script is run in a terminal, it offers to turn them off. Nothing changes unless
+# you answer yes. Private keys are never printed, only fingerprints.
 ###############################################################################
 
 # No `set -e`: one failed probe must not stop the rest of the report.
@@ -98,11 +100,25 @@ format_fingerprint() {
     }' <<< "$1"
 }
 
+file_date() { stat -L -c %y "$1" 2>/dev/null | cut -c1-10; }
+
+# Last login per user and key, from the journal. _COMM is set by the system, so
+# other users cannot fake these entries.
+declare -A LAST_USED=()
+LOG_START=""
+if command -v journalctl &>/dev/null; then
+    LOG_START="$(journalctl -q --no-pager -o short-iso 2>/dev/null | head -n 1 | cut -c1-10)"
+    while read -r log_date log_user log_fp; do
+        LAST_USED["${log_user} ${log_fp}"]="$log_date"
+    done < <(journalctl -q --no-pager -o short-iso _COMM=sshd _COMM=sshd-session 2>/dev/null \
+        | sed -nE 's/^([0-9-]{10})T.*: Accepted publickey for ([^ ]+) from .* (SHA256:[^ ]+).*$/\1 \2 \3/p')
+fi
+
 KEY_RE='^(.*[[:space:]])?((ssh|ecdsa|sk-ssh|sk-ecdsa)-[A-Za-z0-9@.-]+[[:space:]]+AAAA.*)$'
 
 list_authorized_keys() {
-    local file="$1" line options key fp invalid=0
-    printf '  Can log in with (%s):\n' "$file"
+    local file="$1" user="$2" line options key fp hash invalid=0
+    printf '  Can log in with (%s, file last changed %s):\n' "$file" "$(file_date "$file")"
     while IFS= read -r line || [[ -n "$line" ]]; do
         line="${line%$'\r'}"
         [[ "$line" =~ ^[[:space:]]*(#|$) ]] && continue
@@ -113,7 +129,11 @@ list_authorized_keys() {
                 printf '    - %s\n' "$(format_fingerprint "$fp" | clean)"
                 options="$(sed 's/^[[:space:]]*//; s/[[:space:]]*$//' <<< "$options" | clean)"
                 [[ -n "$options" ]] && printf '        options: %s\n' "$options"
+                read -r _ hash _ <<< "$fp"
+                printf '        last used: %s\n' "${LAST_USED["$user $hash"]:-no login found}"
                 (( KEY_COUNT += 1 ))
+                # A key tied to one command does not give a normal login.
+                [[ "$options" == *command=* ]] || (( SHELL_KEYS += 1 ))
                 continue
             fi
         fi
@@ -135,14 +155,16 @@ list_private_keys() {
         else
             fp="(fingerprint unavailable)"
         fi
-        printf '    - %s: %s\n' "${file##*/}" "$fp" | clean
+        printf '    - %s: %s\n        file last changed: %s\n' \
+            "${file##*/}" "$fp" "$(file_date "$file")" | clean
     done
 }
 
 section "SSH KEYS BY USER"
 
 KEY_COUNT=0
-declare -a NO_KEYS=() PASSWORD_USERS=()
+SHELL_KEYS=0
+declare -a NO_KEYS=() PASSWORD_USERS=() KEY_USERS=() NO_KEY_LOGIN=()
 GLOBAL_METHOD="$(password_method "$SSHD_GLOBAL")"
 
 while IFS=: read -r user _ uid _ _ home shell; do
@@ -159,6 +181,7 @@ while IFS=: read -r user _ uid _ _ home shell; do
     [[ -n "$patterns" ]] || patterns=".ssh/authorized_keys .ssh/authorized_keys2"
 
     before=$KEY_COUNT
+    SHELL_KEYS=0
     read -r -a pattern_list <<< "$patterns"
     user_file="$(mktemp)" || exit 2
     for path in "${pattern_list[@]}"; do
@@ -169,11 +192,21 @@ while IFS=: read -r user _ uid _ _ home shell; do
         path="${path//%%/%}"
         [[ "$path" == /* ]] || path="${home%/}/$path"
         # Written to a file, not $(...), so KEY_COUNT survives.
-        [[ -f "$path" && -s "$path" ]] && list_authorized_keys "$path" >> "$user_file"
+        [[ -f "$path" && -s "$path" ]] && list_authorized_keys "$path" "$user" >> "$user_file"
     done
     list_private_keys "${home%/}/.ssh" >> "$user_file"
     output="$(< "$user_file")"
     rm -f "$user_file"
+
+    # Who could still log in if passwords were turned off?
+    if (( can_login )); then
+        if (( SHELL_KEYS )) && [[ "$(sshd_value pubkeyauthentication "$config")" == "yes" ]] \
+            && [[ "$user" != "root" || "$(sshd_value permitrootlogin "$config")" =~ ^(yes|without-password|prohibit-password)$ ]]; then
+            KEY_USERS+=("$user")
+        else
+            NO_KEY_LOGIN+=("$user")
+        fi
+    fi
 
     if [[ -n "$output" ]]; then
         printf '\n%s (uid %s, shell %s): %d login key(s)\n%s\n' \
@@ -185,6 +218,12 @@ done < <(getent passwd | sort -t: -k3,3n)
 
 printf '\nTotal login keys: %d\n' "$KEY_COUNT"
 (( ${#NO_KEYS[@]} )) && printf 'Login users with no keys: %s\n' "${NO_KEYS[*]}"
+if [[ -n "$LOG_START" ]]; then
+    info "\"Last used\" comes from the system journal, which starts on ${LOG_START}"
+else
+    info "\"Last used\" is unavailable because the system journal could not be read"
+fi
+info "SSH does not record when a login key was added, only when its file last changed"
 
 for setting in authorizedkeyscommand trustedusercakeys; do
     value="$(sshd_value "$setting" "$SSHD_GLOBAL")"
@@ -301,6 +340,88 @@ else
     fi
 fi
 
+# --- Turn off password authentication ----------------------------------------
+DROP_IN="/etc/ssh/sshd_config.d/00-disable-password-auth.conf"
+MAIN_CONFIG="/etc/ssh/sshd_config"
+
+passwords_are_off() {
+    local config
+    config="$(sshd -T 2>/dev/null)" && [[ -z "$(password_method "$config")" ]]
+}
+
+reload_sshd() {
+    if [[ -d /run/systemd/system ]]; then
+        systemctl try-reload-or-restart ssh
+    else
+        service ssh reload
+    fi
+}
+
+turn_off_passwords() {
+    local kbd="KbdInteractiveAuthentication" settings backup
+
+    # OpenSSH before 8.7 only knows the older name.
+    grep -q '^kbdinteractiveauthentication ' <<< "$SSHD_GLOBAL" || kbd="ChallengeResponseAuthentication"
+    settings="$(printf '%s\n' "# Added by server-security-check.sh" \
+        "PasswordAuthentication no" "${kbd} no")"
+
+    # sshd uses the first value it reads, so a file that sorts first wins.
+    if [[ -d "${DROP_IN%/*}" && ! -e "$DROP_IN" ]]; then
+        printf '%s\n' "$settings" > "$DROP_IN"
+        if passwords_are_off && reload_sshd; then
+            printf 'Saved to %s. To undo, delete it and run: systemctl reload ssh\n' "$DROP_IN"
+            return 0
+        fi
+        rm -f "$DROP_IN"
+    fi
+
+    # That folder is missing, unused, or overridden: use the top of the main file.
+    backup="${MAIN_CONFIG}.bak-$(date +%Y%m%d%H%M%S)"
+    cp -p "$MAIN_CONFIG" "$backup" || return 1
+    if { printf '%s\n\n' "$settings"; cat "$backup"; } > "$MAIN_CONFIG" \
+        && passwords_are_off && reload_sshd; then
+        printf 'Saved to %s. The previous version is %s\n' "$MAIN_CONFIG" "$backup"
+        return 0
+    fi
+    cat "$backup" > "$MAIN_CONFIG" && rm -f "$backup"
+    reload_sshd &>/dev/null
+    return 1
+}
+
+offer_password_fix() {
+    local reply methods
+    methods="$(sshd_value authenticationmethods "$SSHD_GLOBAL")"
+
+    printf '\n'
+    if [[ -n "$methods" && "$methods" != "any" ]]; then
+        info "Not offering to turn off passwords: AuthenticationMethods is set (${methods}), so change it by hand"
+        return
+    fi
+    if (( ${#KEY_USERS[@]} == 0 )); then
+        info "Not offering to turn off passwords: no user can log in with a key, so you could be locked out. Add a key first"
+        return
+    fi
+
+    printf 'SSH accepts passwords. If you turn them off:\n'
+    printf '  Can still log in with a key:  %s\n' "${KEY_USERS[*]}"
+    printf '  Cannot log in over SSH:       %s\n' "${NO_KEY_LOGIN[*]:-none}"
+    printf 'Check that your own key works before you continue.\n'
+    read -r -p 'Turn off SSH password authentication now? (y/N) ' reply || reply=""
+    if [[ ! "${reply,,}" =~ ^(y|yes)$ ]]; then
+        printf 'No changes made.\n'
+        return
+    fi
+
+    if ! turn_off_passwords; then
+        printf '[WARN] Could not turn off password authentication. The SSH settings were put back.\n' >&2
+        return
+    fi
+    printf 'Keep this session open and test a new SSH login before you disconnect.\n'
+    printf '\nRunning the check again...\n'
+    cleanup  # exec skips the exit trap
+    exec bash "${BASH_SOURCE[0]}"
+}
+
 # --- Summary -----------------------------------------------------------------
 section "SUMMARY: $(hostname -s 2>/dev/null || uname -n)"
 
@@ -311,4 +432,9 @@ fi
 for issue in "${ISSUES[@]}"; do
     printf '[WARN] %s\n' "$issue"
 done
+
+# Only ask when someone is there to answer, never from cron or systemd.
+if [[ -n "$GLOBAL_METHOD" && -t 0 && -t 1 ]]; then
+    offer_password_fix
+fi
 exit 1
