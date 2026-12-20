@@ -69,8 +69,8 @@ start.sh              interactive menu that runs the scripts
   shared library. Copy the small helpers (`warn`, `limit`, `print_table`) instead.
 - Give calls that could hang, such as services, the network, or large logs, a
   time limit.
-- `server-setup` is the only script meant to configure a server. It asks before
-  each step and leaves finished steps alone.
+- `server-setup` and `server-wazuh-agent` are the only scripts meant to configure
+  a server. They ask before making changes and leave finished steps alone.
 
 ## Install paths
 

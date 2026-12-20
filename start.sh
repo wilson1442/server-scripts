@@ -24,6 +24,7 @@ SCRIPTS=(
     "server-exposure-check|Checks|Open network ports and the program behind each"
     "server-firewall-check|Checks|Firewall status, default policy, and rules"
     "server-setup|Setup|New server: user, SSH key, fail2ban, firewall"
+    "server-wazuh-agent|Setup|Install the Wazuh agent and connect it"
 )
 
 # Shown beside each group heading.

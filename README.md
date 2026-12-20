@@ -14,6 +14,7 @@ README.
 | [server-exposure-check](server-exposure-check/) | Lists open network ports and the program behind each, and warns about risky ones such as databases | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-exposure-check.sh` |
 | [server-firewall-check](server-firewall-check/) | Shows whether a firewall blocks incoming connections, its nftables rules, and whether it survives a restart | Ubuntu, Debian, Proxmox | `/usr/local/sbin/server-firewall-check.sh` |
 | [server-setup](server-setup/) | Sets up a new server step by step: updates, admin user, SSH key, fail2ban, and firewall | Ubuntu, Debian, Proxmox | Run from the menu |
+| [server-wazuh-agent](server-wazuh-agent/) | Installs the Wazuh 4 agent and connects it to your manager. Asks for the manager, deploy key, and groups | Ubuntu, Debian, Proxmox | Run from the menu |
 
 ## Paths
 
@@ -191,6 +192,20 @@ For new servers. It asks before every change, so run it in a terminal:
 
 Read [how it avoids locking you out](server-setup/README.md#avoiding-lockout)
 first. Afterwards, run `server-security-check` to turn off SSH passwords.
+
+## server-wazuh-agent
+
+Installs the Wazuh 4 agent. Have your manager's host name or IP address, its
+deploy key (enrollment password), and the agent's groups ready, then run it in a
+terminal:
+
+```bash
+/opt/server-scripts/server-wazuh-agent/server-wazuh-agent.sh
+```
+
+It shows a summary and asks before changing anything. Run it again to change the
+manager. See [its README](server-wazuh-agent/README.md) for updating the agent and
+the limits, including Wazuh 5.
 
 ## Update
 
