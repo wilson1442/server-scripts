@@ -70,9 +70,10 @@ cd /opt/server-scripts/server-health-check
 ./install.sh
 ```
 
-It will:
+It explains each step before asking, and changes nothing until you answer yes to
+the first question. It will:
 
-1. Install any missing packages and copy the script to
+1. List and install any missing packages, and copy the script to
    `/usr/local/sbin/server-health-check.sh`.
 2. Offer to schedule it with systemd. If you decline, it prints a line to add to
    root's crontab instead.

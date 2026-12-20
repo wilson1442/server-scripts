@@ -226,8 +226,12 @@ open_script() {
         title_box "$name" "$HOST" "$description" "$state"
         printf '\n'
         LABEL_WIDTH=26
-        menu_row 1 "Run now" ""
-        menu_row 2 "Set up or change settings" ""
+        if [[ -f "${dir}/.env" ]]; then
+            menu_row 1 "Run now" "Uses your saved settings"
+        else
+            menu_row 1 "Run now" "Needs setup first"
+        fi
+        menu_row 2 "Set up or change settings" "Explains each step before it asks"
         printf '\n'
         menu_row b "Back" ""
         printf '\n'
